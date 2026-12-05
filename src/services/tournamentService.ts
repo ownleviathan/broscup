@@ -18,6 +18,32 @@ export function extractNickname(prof: any): string | undefined {
   return undefined;
 }
 
+const LOCAL_CURRENCY_STORAGE_KEY = 'broscup_fee_currencies';
+
+function getLocalFeeCurrency(tournamentId: string): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_CURRENCY_STORAGE_KEY);
+    if (!raw) return undefined;
+    const map = JSON.parse(raw) as Record<string, string>;
+    return map[tournamentId];
+  } catch {
+    return undefined;
+  }
+}
+
+function setLocalFeeCurrency(tournamentId: string, currency: string) {
+  if (typeof window === 'undefined' || !tournamentId || !currency) return;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_CURRENCY_STORAGE_KEY);
+    const map: Record<string, string> = raw ? JSON.parse(raw) : {};
+    map[tournamentId] = currency;
+    window.localStorage.setItem(LOCAL_CURRENCY_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function formatFeeWithCurrency(cents: number | null | undefined, currency?: string): string {
   if (cents == null || cents <= 0) {
     return '0 €';
@@ -166,8 +192,15 @@ export function mapSingleTournament(
     });
   }
 
+  const dbCurrency = typeof t.fee_currency === 'string' ? t.fee_currency.trim() : '';
+  const localCurrency = getLocalFeeCurrency(t.id);
+  const resolvedCurrency =
+    dbCurrency && dbCurrency.toUpperCase() !== 'EUR'
+      ? dbCurrency
+      : localCurrency || dbCurrency || 'EUR';
+
   const feeFormatted = t.fee_amount_cents != null
-    ? formatFeeWithCurrency(t.fee_amount_cents, t.fee_currency)
+    ? formatFeeWithCurrency(t.fee_amount_cents, resolvedCurrency)
     : '0 €';
 
   return {
@@ -184,7 +217,7 @@ export function mapSingleTournament(
     groupLegs: t.group_legs || 1,
     feeOn: t.fee_on,
     fee: feeFormatted,
-    feeCurrency: t.fee_currency || 'EUR',
+    feeCurrency: resolvedCurrency,
     closed: t.closed,
     started: t.started !== undefined ? Boolean(t.started) : (t.type === 'liga' ? parsedMatches.length > 0 : true),
     mode: (t.mode as 'online' | 'offline') || 'online',
@@ -211,11 +244,12 @@ export const tournamentService = {
 
     const tourIds = [...new Set(memberRows.map((r) => r.tournament_id))];
 
-    // Fetch tournament rows
+    // Fetch tournament rows ordered newest first
     const { data: tourRows, error: tError } = await supabase
       .from('tournaments')
       .select('*')
-      .in('id', tourIds);
+      .in('id', tourIds)
+      .order('created_at', { ascending: false });
 
     if (tError) throw tError;
     if (!tourRows) return [];
@@ -354,7 +388,7 @@ export const tournamentService = {
     }>)?.[0] || null;
   },
 
-  // 3. Create tournament via RPC
+  // 3. Create tournament via RPC (with backward-compatible fallbacks for un-migrated DB schemas)
   async createTournament(form: FormState) {
     const feeCents = form.feeOn
       ? Math.round(parseFloat(form.fee.replace(/[^0-9.]/g, '') || '0') * 100)
@@ -364,7 +398,7 @@ export const tournamentService = {
       ? (form.feeCustomCurrency?.trim() || 'Otro')
       : (form.feeCurrency || 'EUR');
 
-    const { data, error } = await supabase.rpc('create_tournament', {
+    const baseParams = {
       p_name: form.name.trim(),
       p_game: form.game.trim(),
       p_start_date: form.date || null,
@@ -378,12 +412,76 @@ export const tournamentService = {
       p_final_legs: Number(form.finalLegs || 1),
       p_team_name: form.teamName?.trim() || null,
       p_mode: form.mode || 'online',
-      p_group_legs: Number(form.groupLegs || 1),
+      p_group_legs: Number(form.groupLegs || 1)
+    };
+
+    let { data, error } = await supabase.rpc('create_tournament', {
+      ...baseParams,
       p_fee_currency: currency
     });
 
+    // Fallback 1: If DB hasn't applied the p_fee_currency migration yet (PGRST202 / function not found)
+    const isMissingParamError = (err: any) => {
+      if (!err) return false;
+      const code = String(err.code || '');
+      const msg = String(err.message || '').toLowerCase();
+      return (
+        code === 'PGRST202' ||
+        code === '42883' ||
+        msg.includes('could not find the function') ||
+        msg.includes('p_fee_currency') ||
+        msg.includes('schema cache')
+      );
+    };
+
+    if (error && isMissingParamError(error)) {
+      console.warn('create_tournament without p_fee_currency fallback triggered:', error.message);
+      const retry1 = await supabase.rpc('create_tournament', baseParams);
+      data = retry1.data;
+      error = retry1.error;
+
+      // Fallback 1b: Older DB without p_group_legs
+      if (error && isMissingParamError(error)) {
+        const { p_group_legs: _omit, ...legacyParams } = baseParams;
+        const retryLegacy = await supabase.rpc('create_tournament', legacyParams);
+        data = retryLegacy.data;
+        error = retryLegacy.error;
+      }
+    }
+
+    // Fallback 2: If DB still has chk_legs_only_liga constraint on non-liga tournaments
+    if (error && String(error.message || '').toLowerCase().includes('chk_legs_only_liga')) {
+      console.warn('Retrying create_tournament with p_legs=1 due to chk_legs_only_liga');
+      const retryLegs = await supabase.rpc('create_tournament', {
+        ...baseParams,
+        p_legs: 1,
+        p_fee_currency: currency
+      });
+      if (retryLegs.error && isMissingParamError(retryLegs.error)) {
+        const retryLegsNoCurr = await supabase.rpc('create_tournament', {
+          ...baseParams,
+          p_legs: 1
+        });
+        data = retryLegsNoCurr.data;
+        error = retryLegsNoCurr.error;
+      } else {
+        data = retryLegs.data;
+        error = retryLegs.error;
+      }
+    }
+
     if (error) throw error;
-    return data as { id: string; name: string; game: string; type: string };
+
+    const result = data as { id?: string; tournamentId?: string; name?: string; game?: string; type?: string };
+    const createdId = result?.id || result?.tournamentId;
+    if (createdId && form.feeOn && currency) {
+      setLocalFeeCurrency(createdId, currency);
+    }
+
+    return {
+      ...result,
+      id: createdId || ''
+    } as { id: string; name: string; game: string; type: string };
   },
 
   // 4. Join tournament via RPC

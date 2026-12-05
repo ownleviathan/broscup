@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Tournament, ScreenType, Language, FormState } from './types/tournament';
 import { getStrings } from './data/strings';
 import { loadStoredData, saveStoredData, resetStorage, claimOwner } from './utils/storage';
@@ -43,26 +43,40 @@ export const App: React.FC = () => {
 
   const isTablet = windowWidth >= 900;
   const L = getStrings(lang);
+  const screenRef = useRef<ScreenType>(screen);
+  screenRef.current = screen;
+  const openTourIdRef = useRef<string | null>(openTourId);
+  openTourIdRef.current = openTourId;
 
   // Flash toast helper
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => {
       setToast(null);
-    }, 2400);
+    }, 3200);
   }, []);
 
   // Fetch tournaments from Supabase if user is logged in
   const refreshTournaments = useCallback(async (overrideUserId?: string) => {
     const activeUid = overrideUserId || userId;
-    if (!activeUid) return;
+    if (!activeUid || activeUid === '00000000-0000-4000-a000-000000000001') return;
     try {
       const dbTours = await tournamentService.fetchUserTournaments(activeUid);
       if (Array.isArray(dbTours)) {
-        setData((prev) => ({
-          ...prev,
-          tours: dbTours
-        }));
+        setData((prev) => {
+          const activeOpenId = openTourIdRef.current;
+          const openLocal = activeOpenId
+            ? prev.tours.find((t) => t.id === activeOpenId)
+            : undefined;
+          const merged =
+            openLocal && !dbTours.some((t) => t.id === openLocal.id)
+              ? [openLocal, ...dbTours]
+              : dbTours;
+          return {
+            ...prev,
+            tours: merged
+          };
+        });
       }
     } catch (err) {
       console.warn('Could not fetch tournaments from DB:', err);
@@ -126,9 +140,13 @@ export const App: React.FC = () => {
             return;
           }
           const candidateNick = profile?.nickname || session.user.user_metadata?.nickname;
+          const onAuthScreen =
+            screenRef.current === 'auth' ||
+            screenRef.current === 'signup' ||
+            screenRef.current === 'nickname';
           if (candidateNick) {
             setUserNick(candidateNick);
-            if (!hasSharedLink) {
+            if (!hasSharedLink && onAuthScreen) {
               if (joinParam || pendingJoinCode) {
                 setScreen('join');
               } else {
@@ -142,9 +160,13 @@ export const App: React.FC = () => {
         } catch (e) {
           console.warn('Profile fetch error:', e);
           const metaNick = session.user.user_metadata?.nickname;
+          const onAuthScreen =
+            screenRef.current === 'auth' ||
+            screenRef.current === 'signup' ||
+            screenRef.current === 'nickname';
           if (metaNick) {
             setUserNick(metaNick);
-            if (!hasSharedLink) {
+            if (!hasSharedLink && onAuthScreen) {
               if (joinParam || pendingJoinCode) {
                 setScreen('join');
               } else {
@@ -158,13 +180,25 @@ export const App: React.FC = () => {
         }
 
         // Fetch DB tournaments
-        try {
-          const dbTours = await tournamentService.fetchUserTournaments(session.user.id);
-          if (Array.isArray(dbTours)) {
-            setData((prev) => ({ ...prev, tours: dbTours }));
+        if (session.user.id !== '00000000-0000-4000-a000-000000000001') {
+          try {
+            const dbTours = await tournamentService.fetchUserTournaments(session.user.id);
+            if (Array.isArray(dbTours)) {
+              setData((prev) => {
+                const activeOpenId = openTourIdRef.current;
+                const openLocal = activeOpenId
+                  ? prev.tours.find((t) => t.id === activeOpenId)
+                  : undefined;
+                const merged =
+                  openLocal && !dbTours.some((t) => t.id === openLocal.id)
+                    ? [openLocal, ...dbTours]
+                    : dbTours;
+                return { ...prev, tours: merged };
+              });
+            }
+          } catch (e) {
+            console.warn('DB tournaments fetch on init:', e);
           }
-        } catch (e) {
-          console.warn('DB tournaments fetch on init:', e);
         }
       } else {
         setUserId(null);
@@ -177,7 +211,8 @@ export const App: React.FC = () => {
 
     authService.getCurrentSession().then(syncSession).catch(console.warn);
 
-    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'TOKEN_REFRESHED') return;
       syncSession(session);
     });
 
@@ -273,25 +308,43 @@ export const App: React.FC = () => {
 
   const handleCreatedTournament = async (newTour: Tournament, formState?: FormState) => {
     let dbFailed = false;
-    if (userId && formState) {
+    let dbErrorMsg = '';
+    if (userId && userId !== '00000000-0000-4000-a000-000000000001' && formState) {
       try {
         const res = await tournamentService.createTournament(formState);
         if (res && res.id) {
-          await refreshTournaments(userId);
+          const createdOptimistic: Tournament = {
+            ...newTour,
+            id: res.id,
+            createdBy: userId,
+            members: newTour.members.map((m) => ({
+              ...m,
+              profileId: m.profileId || userId
+            }))
+          };
+          setData((prev) => ({
+            ...prev,
+            tours: [createdOptimistic, ...prev.tours.filter((t) => t.id !== res.id)]
+          }));
+          openTourIdRef.current = res.id;
           setOpenTourId(res.id);
           setScreen('tour');
           showToast(formState.mode === 'offline' ? 'Torneo presencial creado con éxito' : L.tCopied);
+          // Hydrate from DB in background without losing the just-created tournament
+          refreshTournaments(userId);
           return;
         }
-      } catch (err) {
+      } catch (err: any) {
         console.error('Create tournament in DB failed, using local fallback:', err);
         dbFailed = true;
+        dbErrorMsg = err?.message || '';
       }
     }
 
     // Local fallback with profileId attached
     const localTourWithProfile: Tournament = {
       ...newTour,
+      createdBy: userId || undefined,
       members: newTour.members.map((m) => ({
         ...m,
         profileId: m.profileId || userId || undefined
@@ -306,7 +359,7 @@ export const App: React.FC = () => {
     setScreen('tour');
     showToast(
       dbFailed
-        ? 'Error al guardar en el servidor. Guardado solo localmente.'
+        ? `Error al guardar en el servidor${dbErrorMsg ? `: ${dbErrorMsg}` : '. Guardado solo localmente.'}`
         : newTour.mode === 'offline'
         ? 'Torneo presencial creado con éxito'
         : L.tCopied
