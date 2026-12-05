@@ -53,6 +53,7 @@ export interface Tournament {
   groupLegs?: number;
   feeOn: boolean;
   fee?: string;
+  feeCurrency?: string;
   closed: boolean;
   started?: boolean;
   mode?: 'online' | 'offline';
@@ -135,6 +136,8 @@ export interface FormState {
   date: string;
   feeOn: boolean;
   fee: string;
+  feeCurrency?: string;
+  feeCustomCurrency?: string;
   teams: number;
   type: TournamentType | '';
   finals: FinalsType;

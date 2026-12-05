@@ -1,3 +1,4 @@
+import { createClient } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 
 export interface UserProfile {
@@ -326,5 +327,90 @@ export const authService = {
     });
     if (error) throw error;
     return data;
+  },
+
+  async adminCreateUser(email: string, pass: string, nickname: string) {
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanNick = nickname.trim();
+    const cleanPass = pass.trim();
+
+    // 1. Try backend RPC admin_create_user
+    try {
+      const { data, error } = await supabase.rpc('admin_create_user', {
+        p_email: cleanEmail,
+        p_password: cleanPass,
+        p_nickname: cleanNick
+      });
+      if (!error && data) {
+        return data as { success: boolean; id: string; email: string; nickname: string };
+      }
+      if (error) {
+        if (
+          error.message?.includes('email_already_exists') ||
+          error.message?.includes('nickname_already_taken') ||
+          error.message?.includes('email_invalid') ||
+          error.message?.includes('password_too_short')
+        ) {
+          throw error;
+        }
+        console.warn('RPC admin_create_user failed, falling back:', error);
+      }
+    } catch (rpcErr: any) {
+      if (
+        rpcErr.message?.includes('email_already_exists') ||
+        rpcErr.message?.includes('nickname_already_taken') ||
+        rpcErr.message?.includes('email_invalid') ||
+        rpcErr.message?.includes('password_too_short')
+      ) {
+        throw rpcErr;
+      }
+      console.warn('RPC admin_create_user call error:', rpcErr);
+    }
+
+    // 2. Fallback: Secondary client without session persistence to avoid overriding current admin login
+    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+    const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+
+    if (supabaseUrl && supabaseAnonKey) {
+      const tempClient = createClient(supabaseUrl, supabaseAnonKey, {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+          detectSessionInUrl: false
+        }
+      });
+
+      const { data: signData, error: signErr } = await tempClient.auth.signUp({
+        email: cleanEmail,
+        password: cleanPass,
+        options: {
+          data: {
+            nickname: cleanNick,
+            nickname_confirmed: true
+          }
+        }
+      });
+
+      if (signErr) throw signErr;
+
+      const newUserId = signData.user?.id;
+      if (newUserId) {
+        await supabase.from('profiles').upsert({
+          id: newUserId,
+          nickname: cleanNick,
+          nickname_confirmed: true,
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'id' });
+
+        return {
+          success: true,
+          id: newUserId,
+          email: cleanEmail,
+          nickname: cleanNick
+        };
+      }
+    }
+
+    throw new Error('No se pudo crear el usuario');
   }
 };

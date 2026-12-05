@@ -17,8 +17,10 @@ import {
   CheckCircle2,
   UserMinus,
   Mail,
-  Calendar
+  Calendar,
+  UserPlus
 } from 'lucide-react';
+import { AdminAddUserModal } from './AdminAddUserModal';
 
 interface AdminAllTournamentsViewProps {
   onSelectTournament: (tournamentId: string) => void;
@@ -32,6 +34,7 @@ export const AdminAllTournamentsView: React.FC<AdminAllTournamentsViewProps> = (
   onSelectTournament,
   onBack,
   isTablet,
+  L,
   onShowToast
 }) => {
   const [activeSection, setActiveSection] = useState<'tournaments' | 'players'>('tournaments');
@@ -49,6 +52,7 @@ export const AdminAllTournamentsView: React.FC<AdminAllTournamentsViewProps> = (
   const [playersLoading, setPlayersLoading] = useState(false);
   const [playersError, setPlayersError] = useState<string | null>(null);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+  const [showAddUserModal, setShowAddUserModal] = useState(false);
 
   const loadTournaments = useCallback(async () => {
     setLoading(true);
@@ -251,7 +255,15 @@ export const AdminAllTournamentsView: React.FC<AdminAllTournamentsViewProps> = (
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: '8px' }}>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                className="btn btn-primary"
+                onClick={() => setShowAddUserModal(true)}
+                style={{ gap: '6px' }}
+              >
+                <UserPlus size={15} />
+                <span>Nuevo Usuario</span>
+              </button>
               <button
                 className="btn btn-secondary"
                 onClick={activeSection === 'tournaments' ? loadTournaments : loadPlayers}
@@ -666,43 +678,68 @@ export const AdminAllTournamentsView: React.FC<AdminAllTournamentsViewProps> = (
           {/* SECTION 2: REGISTERED PLAYERS */}
           {activeSection === 'players' && (
             <>
-              {/* Search Bar for Players */}
+              {/* Search Bar and Add Player Button */}
               <div
                 style={{
                   display: 'flex',
+                  gap: '10px',
                   alignItems: 'center',
-                  border: '1px solid var(--color-divider)',
-                  background: 'var(--color-surface)',
-                  padding: '6px 12px',
-                  width: '100%',
-                  boxSizing: 'border-box',
-                  marginBottom: '20px'
+                  marginBottom: '20px',
+                  flexDirection: isTablet ? 'row' : 'column'
                 }}
               >
-                <Search size={16} style={{ color: 'var(--color-neutral-500)', marginRight: '8px' }} />
-                <input
-                  type="text"
-                  placeholder="Buscar por nickname, email o nombre de torneo..."
-                  value={playersQuery}
-                  onChange={(e) => setPlayersQuery(e.target.value)}
+                <div
                   style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    border: '1px solid var(--color-divider)',
+                    background: 'var(--color-surface)',
+                    padding: '6px 12px',
                     flex: 1,
-                    background: 'transparent',
-                    border: 'none',
-                    outline: 'none',
-                    fontSize: '13px',
-                    color: 'var(--color-text)'
+                    width: '100%',
+                    boxSizing: 'border-box'
                   }}
-                />
-                {playersQuery && (
-                  <button
-                    className="btn btn-ghost"
-                    style={{ padding: '2px', border: 'none' }}
-                    onClick={() => setPlayersQuery('')}
-                  >
-                    <X size={14} />
-                  </button>
-                )}
+                >
+                  <Search size={16} style={{ color: 'var(--color-neutral-500)', marginRight: '8px' }} />
+                  <input
+                    type="text"
+                    placeholder="Buscar por nickname, email o nombre de torneo..."
+                    value={playersQuery}
+                    onChange={(e) => setPlayersQuery(e.target.value)}
+                    style={{
+                      flex: 1,
+                      background: 'transparent',
+                      border: 'none',
+                      outline: 'none',
+                      fontSize: '13px',
+                      color: 'var(--color-text)'
+                    }}
+                  />
+                  {playersQuery && (
+                    <button
+                      className="btn btn-ghost"
+                      style={{ padding: '2px', border: 'none' }}
+                      onClick={() => setPlayersQuery('')}
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => setShowAddUserModal(true)}
+                  style={{
+                    gap: '8px',
+                    minHeight: '38px',
+                    paddingInline: '16px',
+                    whiteSpace: 'nowrap',
+                    width: isTablet ? 'auto' : '100%',
+                    justifyContent: 'center'
+                  }}
+                >
+                  <UserPlus size={16} />
+                  <span>{L?.adminAddUser || 'Agregar Usuario'}</span>
+                </button>
               </div>
 
               {/* Loading or Error */}
@@ -1042,6 +1079,19 @@ export const AdminAllTournamentsView: React.FC<AdminAllTournamentsViewProps> = (
           )}
         </div>
       </div>
+
+      {showAddUserModal && (
+        <AdminAddUserModal
+          onClose={() => setShowAddUserModal(false)}
+          onUserCreated={(newUser) => {
+            loadPlayers();
+            if (onShowToast) {
+              onShowToast(L?.adminUserSuccess ? `${L.adminUserSuccess}: ${newUser.nickname}` : `Usuario "${newUser.nickname}" creado exitosamente.`);
+            }
+          }}
+          L={L}
+        />
+      )}
     </div>
   );
 };

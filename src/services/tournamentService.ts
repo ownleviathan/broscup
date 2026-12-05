@@ -18,6 +18,27 @@ export function extractNickname(prof: any): string | undefined {
   return undefined;
 }
 
+export function formatFeeWithCurrency(cents: number | null | undefined, currency?: string): string {
+  if (cents == null || cents <= 0) {
+    return '0 €';
+  }
+  const amount = (cents / 100).toFixed(0);
+  const curr = (currency || 'EUR').trim().toUpperCase();
+
+  switch (curr) {
+    case 'USD':
+      return `$${amount} USD`;
+    case 'EUR':
+      return `${amount} €`;
+    case 'MXN':
+      return `$${amount} MXN`;
+    case 'COP':
+      return `$${amount} COP`;
+    default:
+      return `${amount} ${currency || ''}`.trim();
+  }
+}
+
 // Helper to construct a unified Tournament model from DB rows
 export function mapSingleTournament(
   t: any,
@@ -145,8 +166,8 @@ export function mapSingleTournament(
     });
   }
 
-  const feeFormatted = t.fee_amount_cents
-    ? `${(t.fee_amount_cents / 100).toFixed(0)} €`
+  const feeFormatted = t.fee_amount_cents != null
+    ? formatFeeWithCurrency(t.fee_amount_cents, t.fee_currency)
     : '0 €';
 
   return {
@@ -163,6 +184,7 @@ export function mapSingleTournament(
     groupLegs: t.group_legs || 1,
     feeOn: t.fee_on,
     fee: feeFormatted,
+    feeCurrency: t.fee_currency || 'EUR',
     closed: t.closed,
     started: t.started !== undefined ? Boolean(t.started) : (t.type === 'liga' ? parsedMatches.length > 0 : true),
     mode: (t.mode as 'online' | 'offline') || 'online',
@@ -338,6 +360,10 @@ export const tournamentService = {
       ? Math.round(parseFloat(form.fee.replace(/[^0-9.]/g, '') || '0') * 100)
       : null;
 
+    const currency = form.feeCurrency === 'OTHER'
+      ? (form.feeCustomCurrency?.trim() || 'Otro')
+      : (form.feeCurrency || 'EUR');
+
     const { data, error } = await supabase.rpc('create_tournament', {
       p_name: form.name.trim(),
       p_game: form.game.trim(),
@@ -352,7 +378,8 @@ export const tournamentService = {
       p_final_legs: Number(form.finalLegs || 1),
       p_team_name: form.teamName?.trim() || null,
       p_mode: form.mode || 'online',
-      p_group_legs: Number(form.groupLegs || 1)
+      p_group_legs: Number(form.groupLegs || 1),
+      p_fee_currency: currency
     });
 
     if (error) throw error;
@@ -378,6 +405,17 @@ export const tournamentService = {
     });
     if (error) throw error;
     return data as { success: boolean; tournamentId: string; profileId: string; nickname: string; teamName?: string; full: boolean };
+  },
+
+  // 4c. Add player by registered email or nickname via RPC
+  async addPlayerByIdentifier(tournamentId: string, identifier: string, teamName?: string) {
+    const { data, error } = await supabase.rpc('add_player_by_identifier', {
+      p_tournament_id: tournamentId,
+      p_identifier: identifier.trim(),
+      p_team_name: teamName?.trim() || null
+    });
+    if (error) throw error;
+    return data as { success: boolean; tournamentId: string; profileId: string; nickname: string; full: boolean };
   },
 
   // 5. Save match score via RPC

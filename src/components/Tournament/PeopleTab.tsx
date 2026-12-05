@@ -1,6 +1,6 @@
 import React from 'react';
 import { Tournament, Member, StringsDict } from '../../types/tournament';
-import { MoreVertical, LogOut } from 'lucide-react';
+import { MoreVertical, LogOut, UserPlus } from 'lucide-react';
 
 interface PeopleTabProps {
   tournament: Tournament;
@@ -9,6 +9,7 @@ interface PeopleTabProps {
   onTogglePaid: (nick: string) => void;
   onOpenManageMember: (member: Member) => void;
   onAskLeave: () => void;
+  onOpenAddPlayer?: () => void;
   L: StringsDict;
 }
 
@@ -19,14 +20,52 @@ export const PeopleTab: React.FC<PeopleTabProps> = ({
   onTogglePaid,
   onOpenManageMember,
   onAskLeave,
+  onOpenAddPlayer,
   L
 }) => {
   const paidCount = tournament.members.filter((p) => p.paid).length;
   const canLeave = !isAdmin && !tournament.feeOn;
   const lockedLeave = !isAdmin && tournament.feeOn;
+  const hasAvailableSlots = tournament.members.length < tournament.teams && !tournament.closed;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      {/* Participant Header & Add Player Button */}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '10px',
+          paddingBottom: '4px'
+        }}
+      >
+        <div>
+          <div style={{ font: '800 16px var(--font-heading)', textTransform: 'uppercase', letterSpacing: '.04em' }}>
+            Participantes ({tournament.members.length}/{tournament.teams})
+          </div>
+          <div style={{ fontSize: '11px', color: 'var(--color-neutral-600)', marginTop: '2px' }}>
+            {tournament.closed
+              ? 'Torneo finalizado o cerrado'
+              : hasAvailableSlots
+              ? `${tournament.teams - tournament.members.length} cupos disponibles`
+              : 'Todos los cupos cubiertos'}
+          </div>
+        </div>
+
+        {isAdmin && hasAvailableSlots && onOpenAddPlayer && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{ gap: '6px', minHeight: '36px', paddingInline: '14px', fontSize: '12px' }}
+            onClick={onOpenAddPlayer}
+          >
+            <UserPlus size={14} />
+            <span>Agregar jugador</span>
+          </button>
+        )}
+      </div>
       {/* Fee Status Summary (if active) */}
       {tournament.feeOn && (
         <div

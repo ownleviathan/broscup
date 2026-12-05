@@ -7,6 +7,7 @@ import {
   FormState
 } from '../../types/tournament';
 import { teamPresets, typeLabel, bracket } from '../../utils/tournamentEngine';
+import { formatFeeWithCurrency } from '../../services/tournamentService';
 import { ArrowLeft, ArrowRight, Minus, Plus, Trophy, BarChart3, Layers } from 'lucide-react';
 
 interface CreateTournamentWizardProps {
@@ -31,6 +32,8 @@ export const CreateTournamentWizard: React.FC<CreateTournamentWizardProps> = ({
     date: '',
     feeOn: false,
     fee: '',
+    feeCurrency: 'EUR',
+    feeCustomCurrency: '',
     teams: 8,
     type: 'liga',
     finals: 'top4',
@@ -62,6 +65,14 @@ export const CreateTournamentWizard: React.FC<CreateTournamentWizardProps> = ({
     const randomNum = Math.floor(1000 + Math.random() * 8999);
     const newId = `${prefix}-${randomNum}`;
 
+    const currency = form.feeCurrency === 'OTHER'
+      ? (form.feeCustomCurrency?.trim() || 'Otro')
+      : (form.feeCurrency || 'EUR');
+    const cleanFeeNum = parseFloat(form.fee.replace(/[^0-9.]/g, '') || '0');
+    const feeFormatted = form.feeOn && cleanFeeNum > 0
+      ? formatFeeWithCurrency(Math.round(cleanFeeNum * 100), currency)
+      : '0 €';
+
     const newTournament: Tournament = {
       id: newId,
       name: form.name.trim(),
@@ -75,7 +86,8 @@ export const CreateTournamentWizard: React.FC<CreateTournamentWizardProps> = ({
       finalLegs: Number(form.finalLegs || 1),
       groupLegs: Number(form.groupLegs || 1),
       feeOn: form.feeOn,
-      fee: form.fee.trim() || '0 €',
+      fee: feeFormatted,
+      feeCurrency: currency,
       closed: false,
       started: form.type === 'liga' ? false : undefined,
       mode: form.mode || 'online',
@@ -315,15 +327,106 @@ export const CreateTournamentWizard: React.FC<CreateTournamentWizardProps> = ({
               </div>
 
               {form.feeOn && (
-                <div className="field">
-                  <label>{L.feeAmount}</label>
-                  <input
-                    className="input"
-                    style={{ minHeight: '44px' }}
-                    placeholder="5 €"
-                    value={form.fee}
-                    onChange={(e) => setForm({ ...form, fee: e.target.value })}
-                  />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', marginTop: '4px' }}>
+                  {/* Currency Selection */}
+                  <div className="field">
+                    <label style={{ fontSize: '12px', fontWeight: 700, marginBottom: '6px', display: 'block' }}>
+                      {L.feeCurrency}
+                    </label>
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(100px, 1fr))',
+                        gap: '8px'
+                      }}
+                    >
+                      {[
+                        { code: 'USD', label: '$ USD', full: L.feeCurrencyDollar },
+                        { code: 'EUR', label: '€ EUR', full: L.feeCurrencyEuro },
+                        { code: 'MXN', label: '$ MXN', full: L.feeCurrencyMxn },
+                        { code: 'COP', label: '$ COP', full: L.feeCurrencyCop },
+                        { code: 'OTHER', label: 'Otro', full: L.feeCurrencyOther }
+                      ].map((c) => {
+                        const isSelected = (form.feeCurrency || 'EUR') === c.code;
+                        return (
+                          <button
+                            key={c.code}
+                            type="button"
+                            className={`btn ${isSelected ? 'btn-primary' : 'btn-secondary'}`}
+                            style={{
+                              padding: '8px 10px',
+                              fontSize: '12px',
+                              minHeight: '38px',
+                              fontWeight: isSelected ? 800 : 600,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              lineHeight: 1.2
+                            }}
+                            onClick={() => setForm({ ...form, feeCurrency: c.code })}
+                            title={c.full}
+                          >
+                            <span>{c.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Custom currency input if OTHER is selected */}
+                  {form.feeCurrency === 'OTHER' && (
+                    <div className="field">
+                      <label style={{ fontSize: '12px', fontWeight: 700 }}>
+                        {L.feeCurrencyOther}
+                      </label>
+                      <input
+                        type="text"
+                        className="input"
+                        style={{ minHeight: '42px' }}
+                        placeholder={L.feeCustomCurrencyPlaceholder}
+                        value={form.feeCustomCurrency || ''}
+                        onChange={(e) => setForm({ ...form, feeCustomCurrency: e.target.value })}
+                      />
+                    </div>
+                  )}
+
+                  {/* Fee Amount */}
+                  <div className="field">
+                    <label style={{ fontSize: '12px', fontWeight: 700 }}>{L.feeAmount}</label>
+                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        className="input"
+                        style={{ minHeight: '44px', width: '100%', paddingRight: '80px' }}
+                        placeholder={form.feeCurrency === 'COP' ? '10000' : form.feeCurrency === 'MXN' ? '100' : '10'}
+                        value={form.fee}
+                        onChange={(e) => setForm({ ...form, fee: e.target.value })}
+                      />
+                      <span
+                        style={{
+                          position: 'absolute',
+                          right: '12px',
+                          fontSize: '12px',
+                          fontWeight: 800,
+                          color: 'var(--color-accent)',
+                          pointerEvents: 'none'
+                        }}
+                      >
+                        {form.feeCurrency === 'OTHER'
+                          ? (form.feeCustomCurrency || 'Otro')
+                          : form.feeCurrency === 'USD'
+                          ? 'USD ($)'
+                          : form.feeCurrency === 'EUR'
+                          ? 'EUR (€)'
+                          : form.feeCurrency === 'MXN'
+                          ? 'MXN ($)'
+                          : 'COP ($)'}
+                      </span>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -1144,7 +1247,17 @@ export const CreateTournamentWizard: React.FC<CreateTournamentWizardProps> = ({
                         }
                       ]
                     : []),
-                  { k: L.sumFee, v: form.feeOn ? form.fee || L.toDefine : L.free }
+                  {
+                    k: L.sumFee,
+                    v: form.feeOn
+                      ? (parseFloat(form.fee.replace(/[^0-9.]/g, '') || '0') > 0
+                          ? formatFeeWithCurrency(
+                              Math.round(parseFloat(form.fee.replace(/[^0-9.]/g, '') || '0') * 100),
+                              form.feeCurrency === 'OTHER' ? (form.feeCustomCurrency || 'Otro') : form.feeCurrency
+                            )
+                          : (form.fee || L.toDefine))
+                      : L.free
+                  }
                 ].map((row, i) => (
                   <div
                     key={i}

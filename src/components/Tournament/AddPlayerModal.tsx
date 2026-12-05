@@ -1,45 +1,51 @@
 import React, { useState } from 'react';
-import { X, UserPlus, Shield } from 'lucide-react';
+import { X, UserPlus, Shield, AtSign, Loader2 } from 'lucide-react';
 import { StringsDict } from '../../types/tournament';
 
 interface AddPlayerModalProps {
-  onAdd: (nickname: string, teamName?: string) => Promise<void>;
+  onAdd: (identifier: string, teamName?: string) => Promise<void>;
   onClose: () => void;
   L: StringsDict;
+  isOffline?: boolean;
 }
 
 export const AddPlayerModal: React.FC<AddPlayerModalProps> = ({
   onAdd,
   onClose,
-  L
+  L,
+  isOffline = false
 }) => {
-  const [nickname, setNickname] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [teamName, setTeamName] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanNick = nickname.trim();
-    if (!cleanNick || cleanNick.length < 2) {
-      setError('Introduce un apodo válido (mínimo 2 caracteres).');
+    const cleanId = identifier.trim();
+    if (!cleanId || cleanId.length < 2) {
+      setError('Introduce un correo o apodo válido (mínimo 2 caracteres).');
       return;
     }
 
     try {
       setLoading(true);
       setError(null);
-      await onAdd(cleanNick, teamName.trim() || undefined);
+      await onAdd(cleanId, teamName.trim() || undefined);
       onClose();
     } catch (err: any) {
       console.error('Error adding player:', err);
       const msg = err?.message || '';
-      if (msg.includes('member_already_in_tournament') || msg.includes('duplicate key')) {
-        setError('Ya existe un jugador con este apodo en el torneo.');
+      if (msg.includes('player_not_found')) {
+        setError(L.addPlayerNotFound || 'No se encontró ningún usuario registrado con ese correo o nickname.');
+      } else if (msg.includes('player_blocked')) {
+        setError('Este jugador se encuentra bloqueado por la administración.');
+      } else if (msg.includes('member_already_in_tournament') || msg.includes('duplicate key')) {
+        setError('Ya existe este jugador en el torneo.');
       } else if (msg.includes('tournament_full')) {
         setError('El torneo ya ha alcanzado el límite de participantes.');
       } else {
-        setError('No se pudo agregar al jugador. Intenta de nuevo.');
+        setError(err?.message || 'No se pudo agregar al jugador. Intenta de nuevo.');
       }
     } finally {
       setLoading(false);
@@ -66,9 +72,13 @@ export const AddPlayerModal: React.FC<AddPlayerModalProps> = ({
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <UserPlus size={20} color="var(--color-accent)" />
             <div>
-              <div style={{ font: '800 17px var(--font-heading)' }}>Agregar jugador</div>
+              <div style={{ font: '800 17px var(--font-heading)' }}>
+                {isOffline ? 'Agregar jugador' : (L.addPlayerByIdentifier || 'Agregar jugador al torneo')}
+              </div>
               <div style={{ fontSize: '11px', color: 'var(--color-neutral-600)', marginTop: '2px' }}>
-                Torneo presencial / offline
+                {isOffline
+                  ? 'Torneo presencial / offline'
+                  : 'Ingresa el correo o nickname registrado del jugador.'}
               </div>
             </div>
           </div>
@@ -101,28 +111,44 @@ export const AddPlayerModal: React.FC<AddPlayerModalProps> = ({
 
           <div className="field">
             <label style={{ font: '700 13px var(--font-heading)', color: 'var(--color-text)' }}>
-              Apodo / Nombre del jugador <span style={{ color: 'var(--color-accent)' }}>*</span>
+              {isOffline ? 'Apodo / Nombre del jugador' : (L.addPlayerIdentifierLabel || 'Correo o Nickname registrado')}{' '}
+              <span style={{ color: 'var(--color-accent)' }}>*</span>
             </label>
-            <input
-              className="input"
-              style={{ minHeight: '44px' }}
-              placeholder="Ej. Beto, Carlos, Dani..."
-              value={nickname}
-              onChange={(e) => setNickname(e.target.value)}
-              disabled={loading}
-              autoFocus
-            />
+            <div style={{ position: 'relative' }}>
+              <input
+                className="input"
+                style={{ minHeight: '44px', paddingLeft: isOffline ? '12px' : '36px' }}
+                placeholder={isOffline ? 'Ej. Beto, Carlos, Dani...' : (L.addPlayerIdentifierPlaceholder || 'Ej. usuario@correo.com o mi_apodo')}
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                disabled={loading}
+                autoFocus
+              />
+              {!isOffline && (
+                <AtSign
+                  size={16}
+                  color="var(--color-neutral-600)"
+                  style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+                />
+              )}
+            </div>
+            {!isOffline && (
+              <div style={{ fontSize: '11px', color: 'var(--color-neutral-600)', marginTop: '4px' }}>
+                Busca una cuenta registrada por su correo electrónico o su apodo.
+              </div>
+            )}
           </div>
 
           <div className="field">
             <label style={{ font: '700 13px var(--font-heading)', color: 'var(--color-text)' }}>
-              Equipo que representa <span style={{ color: 'var(--color-neutral-600)', fontWeight: 400 }}>(opcional)</span>
+              {L.addPlayerTeamLabel || 'Equipo que representa'}{' '}
+              <span style={{ color: 'var(--color-neutral-600)', fontWeight: 400 }}>(opcional)</span>
             </label>
             <div style={{ position: 'relative' }}>
               <input
                 className="input"
                 style={{ minHeight: '44px', paddingLeft: '36px' }}
-                placeholder="Ej. Real Madrid, Arsenal, Francia..."
+                placeholder={L.addPlayerTeamPlaceholder || 'Ej. Real Madrid, Arsenal, Francia...'}
                 value={teamName}
                 onChange={(e) => setTeamName(e.target.value)}
                 disabled={loading}
@@ -151,10 +177,11 @@ export const AddPlayerModal: React.FC<AddPlayerModalProps> = ({
             <button
               type="submit"
               className="btn btn-primary"
-              style={{ flex: 1.5, minHeight: '44px' }}
-              disabled={loading || !nickname.trim()}
+              style={{ flex: 1.5, minHeight: '44px', gap: '8px' }}
+              disabled={loading || !identifier.trim()}
             >
-              {loading ? 'Agregando...' : 'Agregar jugador'}
+              {loading ? <Loader2 size={16} className="animate-spin" /> : <UserPlus size={16} />}
+              <span>{loading ? 'Inscribiendo...' : 'Agregar jugador'}</span>
             </button>
           </div>
         </form>

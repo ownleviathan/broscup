@@ -174,66 +174,104 @@ export const TournamentDetailView: React.FC<TournamentDetailViewProps> = ({
     onShowToast(updated.type === 'liga' ? L.readyToStartLeague : L.tFull);
   };
 
-  // Add offline member
-  const handleAddOfflineMember = async (nickname: string, teamName?: string) => {
+  // Add player (by identifier for online, or nickname for offline)
+  const handleAddPlayer = async (identifier: string, teamName?: string) => {
+    if (tournament.mode === 'offline') {
+      try {
+        const res = await tournamentService.addOfflineMember(tournament.id, identifier, teamName);
+        const freshTours = await tournamentService.fetchUserTournaments();
+        const fresh = freshTours.find((t) => t.id === tournament.id);
+        if (fresh) {
+          onUpdateTournament(fresh);
+        }
+        onShowToast(res.full ? '¡Torneo completo! Fixture generado.' : `Jugador "${identifier}" agregado.`);
+        return;
+      } catch (err: any) {
+        console.warn('DB addOfflineMember failed, using local fallback:', err);
+        // Local fallback for offline mode
+        const newMember: Member = {
+          nick: identifier,
+          role: 'jugador',
+          paid: true,
+          teamName: teamName || undefined
+        };
+        const updated: Tournament = {
+          ...tournament,
+          members: [...tournament.members, newMember]
+        };
+        if (updated.members.length === updated.teams) {
+          const allNicks = updated.members.map((m) => m.nick);
+          if (updated.type === 'copa') {
+            updated.rounds = bracket(allNicks, L, { legs: updated.legs, semiLegs: updated.semiLegs, finalLegs: updated.finalLegs });
+            updated.matches = [];
+          } else if (updated.type === 'liga') {
+            updated.started = false;
+            updated.matches = [];
+            updated.rounds = [];
+          } else {
+            const numGroups = allNicks.length % 4 === 0 ? allNicks.length / 4 : 2;
+            const perGroup = Math.ceil(allNicks.length / numGroups);
+            updated.groups = [];
+            for (let i = 0; i < allNicks.length; i += perGroup) {
+              const letter = String.fromCharCode(65 + updated.groups.length);
+              const gNicks = allNicks.slice(i, i + perGroup);
+              updated.groups.push({
+                name: `${L.group} ${letter}`,
+                letter,
+                nicks: gNicks,
+                matches: rrMatches(gNicks, updated.groupLegs || 1).map((m) => ({ ...m, id: letter + m.id }))
+              });
+            }
+            updated.matches = updated.groups.flatMap((g) => g.matches);
+            const letters = updated.groups.map((g) => g.letter);
+            const seeds: string[] = [];
+            letters.forEach((l, idx) => {
+              seeds.push(`1º ${l}`, `2º ${letters[(idx + 1) % letters.length]}`);
+            });
+            updated.rounds = bracket(seeds, L, { legs: updated.legs, semiLegs: updated.semiLegs, finalLegs: updated.finalLegs });
+          }
+          onUpdateTournament(updated);
+          onShowToast(updated.type === 'liga' ? L.readyToStartLeague : '¡Torneo completo! Fixture generado.');
+        } else {
+          onUpdateTournament(updated);
+          onShowToast(`Jugador "${identifier}" agregado.`);
+        }
+        return;
+      }
+    }
+
+    // Online mode: Add player by registered email or nickname
     try {
-      const res = await tournamentService.addOfflineMember(tournament.id, nickname, teamName);
-      const freshTours = await tournamentService.fetchUserTournaments();
-      const fresh = freshTours.find((t) => t.id === tournament.id);
+      const res = await tournamentService.addPlayerByIdentifier(tournament.id, identifier, teamName);
+      let fresh: Tournament | undefined;
+      try {
+        const freshTours = await tournamentService.fetchUserTournaments();
+        fresh = freshTours.find((t) => t.id === tournament.id);
+      } catch (fetchErr) {
+        console.warn('Could not fetch user tournaments:', fetchErr);
+      }
+      if (!fresh) {
+        fresh = (await tournamentService.fetchPublicTournament(tournament.id)) || undefined;
+      }
       if (fresh) {
         onUpdateTournament(fresh);
-      }
-      onShowToast(res.full ? '¡Torneo completo! Fixture generado.' : `Jugador "${nickname}" agregado.`);
-    } catch (err: any) {
-      console.warn('DB addOfflineMember failed, using local fallback:', err);
-      // Local fallback for offline mode
-      const newMember: Member = {
-        nick: nickname,
-        role: 'jugador',
-        paid: true,
-        teamName: teamName || undefined
-      };
-      const updated: Tournament = {
-        ...tournament,
-        members: [...tournament.members, newMember]
-      };
-      if (updated.members.length === updated.teams) {
-        const allNicks = updated.members.map((m) => m.nick);
-        if (updated.type === 'copa') {
-          updated.rounds = bracket(allNicks, L, { legs: updated.legs, semiLegs: updated.semiLegs, finalLegs: updated.finalLegs });
-          updated.matches = [];
-        } else if (updated.type === 'liga') {
-          updated.started = false;
-          updated.matches = [];
-          updated.rounds = [];
-        } else {
-          const numGroups = allNicks.length % 4 === 0 ? allNicks.length / 4 : 2;
-          const perGroup = Math.ceil(allNicks.length / numGroups);
-          updated.groups = [];
-          for (let i = 0; i < allNicks.length; i += perGroup) {
-            const letter = String.fromCharCode(65 + updated.groups.length);
-            const gNicks = allNicks.slice(i, i + perGroup);
-            updated.groups.push({
-              name: `${L.group} ${letter}`,
-              letter,
-              nicks: gNicks,
-              matches: rrMatches(gNicks, updated.groupLegs || 1).map((m) => ({ ...m, id: letter + m.id }))
-            });
-          }
-          updated.matches = updated.groups.flatMap((g) => g.matches);
-          const letters = updated.groups.map((g) => g.letter);
-          const seeds: string[] = [];
-          letters.forEach((l, idx) => {
-            seeds.push(`1º ${l}`, `2º ${letters[(idx + 1) % letters.length]}`);
-          });
-          updated.rounds = bracket(seeds, L, { legs: updated.legs, semiLegs: updated.semiLegs, finalLegs: updated.finalLegs });
-        }
-        onUpdateTournament(updated);
-        onShowToast(updated.type === 'liga' ? L.readyToStartLeague : '¡Torneo completo! Fixture generado.');
       } else {
-        onUpdateTournament(updated);
-        onShowToast(`Jugador "${nickname}" agregado.`);
+        const newMember: Member = {
+          nick: res.nickname || identifier,
+          role: 'jugador',
+          paid: !tournament.feeOn,
+          profileId: res.profileId,
+          teamName: teamName || undefined
+        };
+        onUpdateTournament({
+          ...tournament,
+          members: [...tournament.members, newMember]
+        });
       }
+      onShowToast(res.full ? '¡Torneo completo! Fixture generado.' : `Jugador "${res.nickname}" inscrito en el torneo.`);
+    } catch (err: any) {
+      console.error('Error adding player by identifier:', err);
+      throw err;
     }
   };
 
@@ -978,7 +1016,7 @@ export const TournamentDetailView: React.FC<TournamentDetailViewProps> = ({
               {/* Secondary buttons for adding/inviting players */}
               {tournament.members.length < tournament.teams && (
                 <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center', paddingTop: '4px' }}>
-                  {tournament.mode === 'offline' && canManage && (
+                  {canManage && (
                     <button
                       className="btn btn-secondary"
                       style={{ gap: '8px', minHeight: '36px', paddingInline: '14px', fontSize: '12px', fontWeight: 700 }}
@@ -1048,7 +1086,7 @@ export const TournamentDetailView: React.FC<TournamentDetailViewProps> = ({
                   : L.waitSub}
               </div>
               <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
-                {tournament.mode === 'offline' && canManage && (
+                {canManage && (
                   <button
                     className="btn btn-primary"
                     style={{ alignSelf: 'flex-start', gap: '8px', minHeight: '38px', paddingInline: '16px' }}
@@ -1060,7 +1098,7 @@ export const TournamentDetailView: React.FC<TournamentDetailViewProps> = ({
                 )}
                 {tournament.mode !== 'offline' && canManage && (
                   <button
-                    className="btn btn-primary"
+                    className="btn btn-secondary"
                     style={{ alignSelf: 'flex-start', gap: '8px', minHeight: '38px', paddingInline: '16px' }}
                     onClick={() => setShowInviteModal(true)}
                   >
@@ -1091,7 +1129,7 @@ export const TournamentDetailView: React.FC<TournamentDetailViewProps> = ({
               canManage={canManage}
               onCloseTournament={handleCloseTournament}
               L={L}
-              onOpenAddPlayer={tournament.mode === 'offline' ? () => setShowAddPlayerModal(true) : undefined}
+              onOpenAddPlayer={canManage ? () => setShowAddPlayerModal(true) : undefined}
             />
           )}
 
@@ -1137,6 +1175,7 @@ export const TournamentDetailView: React.FC<TournamentDetailViewProps> = ({
                 setSheetMode('member');
               }}
               onAskLeave={() => setSheetMode('leave')}
+              onOpenAddPlayer={canManage ? () => setShowAddPlayerModal(true) : undefined}
               L={L}
             />
           )}
@@ -1179,12 +1218,13 @@ export const TournamentDetailView: React.FC<TournamentDetailViewProps> = ({
         />
       )}
 
-      {/* Add Offline Player Modal */}
+      {/* Add Player Modal */}
       {showAddPlayerModal && (
         <AddPlayerModal
-          onAdd={handleAddOfflineMember}
+          onAdd={handleAddPlayer}
           onClose={() => setShowAddPlayerModal(false)}
           L={L}
+          isOffline={tournament.mode === 'offline'}
         />
       )}
 
